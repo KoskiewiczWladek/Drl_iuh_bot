@@ -1,0 +1,62 @@
+name: Auto Check DRL IUH
+
+on:
+  schedule:
+    - cron: '*/5 * * * *' # Chạy mỗi 5 phút 24/7 (không giới hạn phút trên repo Public)
+  workflow_dispatch:
+
+jobs:
+  check-drl:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore session and seen posts from Cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            session.json
+            seen_posts.json
+          key: drl-state-${{ github.run_id }}
+          restore-keys: |
+            drl-state-
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install Python dependencies
+        run: |
+          pip install requests beautifulsoup4 ddddocr playwright
+          playwright install chromium
+
+      - name: Install Node dependencies
+        run: npm install
+
+      - name: Ensure Valid Session (Auto Login)
+        continue-on-error: true
+        env:
+          IUH_MSSV: ${{ secrets.IUH_MSSV }}
+          IUH_PASSWORD: ${{ secrets.IUH_PASSWORD }}
+        run: python auto_login.py
+
+      - name: Run DRL Monitor Bot
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: node index.js
+
+      - name: Save session and seen posts to Cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            session.json
+            seen_posts.json
+          key: drl-state-${{ github.run_id }}
