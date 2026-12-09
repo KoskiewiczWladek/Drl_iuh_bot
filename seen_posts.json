@@ -1,0 +1,38 @@
+{
+  "last_checked": "2026-12-09T02:34:43.009Z",
+  "session_expired_notified_at": null,
+  "seen_ids": [
+    "4343",
+    "4350",
+    "4349"
+  ],
+  "posts": {
+    "4343": {
+      "title": "Tuyên Truyền Ma túy học đường và ý thức trách nhiệm của sinh viên trong thời đại công nghệ số”. (250/250)",
+      "semester": "1/2026 - 2027",
+      "points": "2",
+      "deadline": "04-12-2026",
+      "status": "Đã đủ số lượng",
+      "link": "https://doantn.iuh.edu.vn/doanvien.html@211@Tra-cuu",
+      "first_seen_at": "2026-12-02T13:04:26.660Z"
+    },
+    "4349": {
+      "title": "Tham dự Hội thảo Tổng kết Dự án Thực chứng Chương trình Đào tạo Ô tô điện PIUS (12/300)",
+      "semester": "1/2026 - 2027",
+      "points": "2",
+      "deadline": "10-12-2026",
+      "status": "Đăng ký",
+      "link": "https://doantn.iuh.edu.vn/doanvien.html@211@Tra-cuu",
+      "first_seen_at": "2026-12-09T02:34:43.009Z"
+    },
+    "4350": {
+      "title": "Tham dự Hội thảo Ứng dụng mô hình Ô tô điện PIUS trong đào tạo kỹ thuật ô tô tại Khoa Công nghệ Động lực (19/80)",
+      "semester": "1/2026 - 2027",
+      "points": "2",
+      "deadline": "10-12-2026",
+      "status": "Đăng ký",
+      "link": "https://doantn.iuh.edu.vn/doanvien.html@211@Tra-cuu",
+      "first_seen_at": "2026-12-09T02:34:43.009Z"
+    }
+  }
+}
