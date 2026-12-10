@@ -10,6 +10,8 @@ const SEEN_POSTS_PATH = path.join(__dirname, 'seen_posts.json');
 const SESSION_PATH = path.join(__dirname, 'session.json');
 const ENV_PATH = path.join(__dirname, '.env');
 const SESSION_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 giờ mới nhắc lại nếu cookie hết hạn
+const FETCH_TIMEOUT_MS = 15000;
+const SESSION_EXPIRED_EXIT_CODE = 2;
 
 /**
  * Mẫu HTML thực tế trích xuất từ #tab1 của trang doanvien.html@211@Tra-cuu
@@ -89,6 +91,13 @@ function stripHtml(html) {
   return decodeHtmlEntities(html.replace(/<[^>]*>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Ẩn số lượng người đã tham gia dạng "(19/80)" ở cuối tên hoạt động.
+ */
+function stripParticipantCount(rawTitle) {
+  return rawTitle.replace(/\s*\(\d+\s*\/\s*\d+\)\s*$/, '').trim();
 }
 
 function loadSeenState() {
@@ -172,6 +181,17 @@ function resolveCookie(sessionPath = SESSION_PATH, env = process.env) {
   return { cookie: '', source: null };
 }
 
+function removeStaleSessionFile(sessionPath = SESSION_PATH) {
+  try {
+    if (fs.existsSync(sessionPath)) {
+      fs.unlinkSync(sessionPath);
+      console.log('[INFO] Đã xóa session.json hết hạn để ưu tiên dùng IUH_COOKIE hợp lệ.');
+    }
+  } catch (err) {
+    console.warn(`[WARN] Không thể xóa session.json cũ: ${err.message}`);
+  }
+}
+
 function isLoginPage(finalUrl, html) {
   if (finalUrl && finalUrl.toLowerCase().includes('login.html')) {
     return true;
@@ -214,7 +234,8 @@ function parseActivities(html) {
     const activityHtml = cellMatches[1][1];
     const anchorMatch = activityHtml.match(/<a\b([^>]*)>([\s\S]*?)<\/a>/i);
 
-    const title = stripHtml(anchorMatch ? anchorMatch[2] : activityHtml);
+    const rawTitle = stripHtml(anchorMatch ? anchorMatch[2] : activityHtml);
+    const title = stripParticipantCount(rawTitle);
     if (!title) continue;
 
     let id = '';
@@ -334,18 +355,19 @@ function buildSessionExpiredPayload(reason) {
   };
 }
 
-async function sendDiscordPayload(webhookUrl, payload) {
+async function sendDiscordPayload(webhookUrl, payload, attempt = 0) {
   const response = await fetch(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
-  if (response.status === 429) {
+  if (response.status === 429 && attempt < 5) {
     const rateData = await response.json().catch(() => ({}));
-    const waitMs = Math.ceil((rateData.retry_after ?? 2) * 1000);
+    const waitMs = Math.min(Math.ceil((rateData.retry_after ?? 2) * 1000), 15000);
     await new Promise((resolve) => setTimeout(resolve, waitMs));
-    return sendDiscordPayload(webhookUrl, payload);
+    return sendDiscordPayload(webhookUrl, payload, attempt + 1);
   }
 
   if (!response.ok) {
@@ -354,7 +376,7 @@ async function sendDiscordPayload(webhookUrl, payload) {
   }
 }
 
-async function fetchTargetHtml(cookie) {
+async function fetchTargetHtml(cookie, maxAttempts = 2) {
   const headers = {
     'User-Agent':
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -366,18 +388,36 @@ async function fetchTargetHtml(cookie) {
     headers.Cookie = cookie;
   }
 
-  const response = await fetch(TARGET_URL, {
-    method: 'GET',
-    headers,
-    redirect: 'follow',
-  });
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await fetch(TARGET_URL, {
+        method: 'GET',
+        headers,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
 
-  const html = await response.text();
-  return {
-    status: response.status,
-    finalUrl: response.url,
-    html,
-  };
+      if (response.status >= 500 && attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        continue;
+      }
+
+      const html = await response.text();
+      return {
+        status: response.status,
+        finalUrl: response.url,
+        html,
+      };
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+  }
+
+  throw lastErr;
 }
 
 async function main() {
@@ -386,8 +426,9 @@ async function main() {
   const args = new Set(process.argv.slice(2));
   const isTestMode = args.has('--test');
   const isDryRun = args.has('--dry-run');
+  const skipExpireAlert = args.has('--skip-expire-alert');
   const webhookUrl = process.env.DISCORD_WEBHOOK_URL?.trim();
-  const alertWebhookUrl = process.env.ALERT_WEBHOOK_URL?.trim() || webhookUrl;
+  const alertWebhookUrl = process.env.ALERT_WEBHOOK_URL?.trim() || '';
   let { cookie, source: cookieSource } = resolveCookie();
 
   if (!isDryRun && !webhookUrl) {
@@ -432,6 +473,7 @@ async function main() {
   let { status, finalUrl, html } = await fetchTargetHtml(cookie);
   console.log(`[INFO] HTTP ${status} | URL cuối: ${finalUrl}`);
 
+  let usedEnvFallback = false;
   if (isLoginPage(finalUrl, html) && cookieSource === 'session.json') {
     const envCookie = normalizeCookie(process.env.IUH_COOKIE);
     if (envCookie && envCookie !== cookie) {
@@ -442,6 +484,7 @@ async function main() {
       html = fallbackRes.html;
       cookie = envCookie;
       cookieSource = 'IUH_COOKIE';
+      usedEnvFallback = true;
       console.log(`[INFO] Fallback IUH_COOKIE -> HTTP ${status} | URL cuối: ${finalUrl}`);
     }
   }
@@ -452,22 +495,34 @@ async function main() {
       : `Trang chuyển hướng về ${finalUrl} (cookie từ ${cookieSource} đã hết hạn hoặc không hợp lệ).`;
     console.error(`[AUTH] ${reason}`);
 
+    if (skipExpireAlert) {
+      console.log('[AUTH] Phiên hết hạn/chưa có cookie -> chuyển sang bước đăng nhập dự phòng.');
+      process.exit(SESSION_EXPIRED_EXIT_CODE);
+    }
+
     const lastAlertTs = state.session_expired_notified_at
       ? Date.parse(state.session_expired_notified_at)
       : 0;
     const shouldNotify = !lastAlertTs || Date.now() - lastAlertTs >= SESSION_ALERT_COOLDOWN_MS;
 
     if (shouldNotify && !isDryRun) {
-      const targetDesc = process.env.ALERT_WEBHOOK_URL?.trim()
-        ? 'ALERT_WEBHOOK_URL (kênh riêng)'
-        : 'DISCORD_WEBHOOK_URL (kênh chính)';
-      await sendDiscordPayload(alertWebhookUrl, buildSessionExpiredPayload(reason));
-      state.last_checked = nowIso;
-      state.session_expired_notified_at = nowIso;
-      saveSeenState(state);
-      console.log(`[AUTH] Đã gửi cảnh báo hết hạn phiên đăng nhập tới ${targetDesc}.`);
+      if (!alertWebhookUrl) {
+        console.warn(
+          '[AUTH] Chưa cấu hình ALERT_WEBHOOK_URL nên bỏ qua gửi cảnh báo Discord để tránh gửi nhầm vào kênh thông báo ĐRL chính.'
+        );
+      } else {
+        await sendDiscordPayload(alertWebhookUrl, buildSessionExpiredPayload(reason));
+        state.last_checked = nowIso;
+        state.session_expired_notified_at = nowIso;
+        saveSeenState(state);
+        console.log('[AUTH] Đã gửi cảnh báo hết hạn phiên đăng nhập tới kênh riêng (ALERT_WEBHOOK_URL).');
+      }
     }
     return;
+  }
+
+  if (usedEnvFallback && !isDryRun) {
+    removeStaleSessionFile();
   }
 
   const posts = parseActivities(html);
@@ -526,7 +581,12 @@ if (require.main === module) {
 
 module.exports = {
   SESSION_PATH,
+  SESSION_EXPIRED_EXIT_CODE,
   loadSessionCookie,
   normalizeCookie,
   resolveCookie,
+  stripParticipantCount,
+  parseActivities,
+  buildActivityDiscordPayload,
+  buildSessionExpiredPayload,
 };
