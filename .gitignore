@@ -1,0 +1,8 @@
+# Thông tin nhạy cảm & file tạm (không đẩy lên GitHub)
+.env
+session.json
+session.json.enc
+session.empty.json
+node_modules/
+__pycache__/
+*.log
