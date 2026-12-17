@@ -5,6 +5,13 @@ on:
     - cron: '*/5 * * * *' # Chạy mỗi 5 phút 24/7 (không giới hạn phút trên repo Public)
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+concurrency:
+  group: iuh-drl-notifier
+  cancel-in-progress: false
+
 jobs:
   check-drl:
     runs-on: ubuntu-latest
@@ -12,51 +19,148 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Restore session and seen posts from Cache
+      - name: Restore encrypted session from Cache
         uses: actions/cache/restore@v4
         with:
-          path: |
-            session.json
-            seen_posts.json
-          key: drl-state-${{ github.run_id }}
+          path: session.json.enc
+          key: iuh-session-${{ github.run_id }}
           restore-keys: |
-            drl-state-
+            iuh-session-
+
+      - name: Decrypt session.json if cached
+        id: session_state
+        env:
+          SESSION_CACHE_KEY: ${{ secrets.SESSION_CACHE_KEY }}
+          IUH_PASSWORD: ${{ secrets.IUH_PASSWORD }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          SESSION_KEY="${SESSION_CACHE_KEY:-${IUH_PASSWORD:-$DISCORD_WEBHOOK_URL}}"
+          export SESSION_KEY
+          if [ -f session.json.enc ] && [ -n "$SESSION_KEY" ]; then
+            if openssl enc -d -aes-256-cbc -pbkdf2 -in session.json.enc -out session.json -pass env:SESSION_KEY 2>/dev/null; then
+              echo "before_hash=$(sha256sum session.json | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+              echo "Restored session.json from encrypted cache."
+            else
+              rm -f session.json
+              echo "before_hash=none" >> "$GITHUB_OUTPUT"
+              echo "Could not decrypt cached session (key may have changed); ignoring stale cache."
+            fi
+          else
+            echo "before_hash=none" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Setup Python
+      - name: Fast-path DRL Check (Node.js)
+        id: fast_check
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          IUH_COOKIE: ${{ secrets.IUH_COOKIE }}
+        run: |
+          set +e
+          node index.js --skip-expire-alert
+          EXIT_CODE=$?
+          set -e
+          if [ "$EXIT_CODE" -eq 0 ]; then
+            echo "needs_login=false" >> "$GITHUB_OUTPUT"
+          elif [ "$EXIT_CODE" -eq 2 ]; then
+            echo "needs_login=true" >> "$GITHUB_OUTPUT"
+          else
+            exit "$EXIT_CODE"
+          fi
+
+      - name: Setup Python (only when session expired)
+        if: steps.fast_check.outputs.needs_login == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
 
+      - name: Restore Python & Playwright Cache
+        if: steps.fast_check.outputs.needs_login == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/ms-playwright
+          key: py-playwright-${{ runner.os }}-v1
+
       - name: Install Python dependencies
+        if: steps.fast_check.outputs.needs_login == 'true'
         run: |
           pip install requests beautifulsoup4 ddddocr playwright
           playwright install chromium
 
-      - name: Install Node dependencies
-        run: npm install
-
       - name: Ensure Valid Session (Auto Login)
+        if: steps.fast_check.outputs.needs_login == 'true'
         continue-on-error: true
         env:
           IUH_MSSV: ${{ secrets.IUH_MSSV }}
           IUH_PASSWORD: ${{ secrets.IUH_PASSWORD }}
         run: python auto_login.py
 
-      - name: Run DRL Monitor Bot
+      - name: Run DRL Monitor Bot (after fallback login)
+        if: steps.fast_check.outputs.needs_login == 'true'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          IUH_COOKIE: ${{ secrets.IUH_COOKIE }}
         run: node index.js
 
-      - name: Save session and seen posts to Cache
-        if: always()
+      - name: Prepare encrypted session cache if changed
+        id: prepare_cache
+        if: '!cancelled()'
+        env:
+          SESSION_CACHE_KEY: ${{ secrets.SESSION_CACHE_KEY }}
+          IUH_PASSWORD: ${{ secrets.IUH_PASSWORD }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          SESSION_KEY="${SESSION_CACHE_KEY:-${IUH_PASSWORD:-$DISCORD_WEBHOOK_URL}}"
+          export SESSION_KEY
+          BEFORE_HASH="${{ steps.session_state.outputs.before_hash }}"
+          if [ -f session.json ]; then
+            AFTER_HASH="$(sha256sum session.json | awk '{print $1}')"
+          else
+            AFTER_HASH="none"
+          fi
+
+          if [ "$AFTER_HASH" != "$BEFORE_HASH" ] && [ -n "$SESSION_KEY" ]; then
+            if [ -f session.json ]; then
+              openssl enc -aes-256-cbc -pbkdf2 -salt -in session.json -out session.json.enc -pass env:SESSION_KEY
+            else
+              printf '{}' > session.empty.json
+              openssl enc -aes-256-cbc -pbkdf2 -salt -in session.empty.json -out session.json.enc -pass env:SESSION_KEY
+              rm -f session.empty.json
+            fi
+            echo "should_save=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+          fi
+          rm -f session.json
+
+      - name: Save encrypted session to Cache
+        if: steps.prepare_cache.outputs.should_save == 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            session.json
-            seen_posts.json
-          key: drl-state-${{ github.run_id }}
+          path: session.json.enc
+          key: iuh-session-${{ github.run_id }}
+
+      - name: Clean temporary encrypted session
+        if: always()
+        run: rm -f session.json session.json.enc
+
+      - name: Commit and push seen_posts.json if changed
+        run: |
+          if [ -n "$(git status --porcelain seen_posts.json)" ]; then
+            git config --local user.email "github-actions[bot]@users.noreply.github.com"
+            git config --local user.name "github-actions[bot]"
+            git add seen_posts.json
+            git commit -m "chore: update seen posts"
+            git pull --rebase
+            git push
+          else
+            echo "seen_posts.json unchanged; skipping git commit."
+          fi
