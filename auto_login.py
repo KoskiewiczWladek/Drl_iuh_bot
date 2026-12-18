@@ -41,21 +41,14 @@ def login_and_get_session():
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         )
         page = context.new_page()
-        
-        for attempt in range(1, 16): # Thử tối đa 15 ảnh Captcha
+
+        for attempt in range(1, 16):  # Thử tối đa 15 ảnh Captcha
             print(f"[LOGIN] Đang thử đăng nhập qua trình duyệt lần {attempt}/15...")
             page.goto(LOGIN_URL, wait_until="networkidle", timeout=20000)
 
-            # Tìm thẻ ảnh Captcha (ảnh nằm cạnh ô nhập mã hoặc trong vùng form)
-            captcha_img = page.locator("form img, .login-box img, img[src*='captcha'], img[src*='code'], img[src*='xacnhan']").first
-            if captcha_img.count() == 0:
-                # Lấy tất cả ảnh và tìm ảnh có chiều rộng khoảng 80-200px (kích thước chuẩn của captcha)
-                imgs = page.locator("img").all()
-                for img in imgs:
-                    box = img.bounding_box()
-                    if box and 60 <= box["width"] <= 220 and 20 <= box["height"] <= 80:
-                        captcha_img = img
-                        break
+            # Tìm chính xác thẻ ảnh Captcha bằng ID #captcha
+            captcha_img = page.locator("#captcha")
+            captcha_img.wait_for(state="visible", timeout=10000)
 
             img_bytes = captcha_img.screenshot()
             raw_text = ocr.classification(img_bytes)
@@ -63,10 +56,11 @@ def login_and_get_session():
             captcha_text = re.sub(r"[^a-zA-Z0-9]", "", raw_text)
             print(f"[OCR] Đọc được mã xác nhận: {captcha_text} (gốc: {raw_text})")
 
-           # Mã IUH luôn có đúng 5 ký tự; nếu OCR đọc thiếu hoặc thừa thì tải lại ảnh khác ngay, không bấm Đăng nhập
+            # Mã IUH luôn có đúng 5 ký tự; nếu OCR đọc thiếu hoặc thừa thì tải lại ảnh khác ngay, không bấm Đăng nhập
             if len(captcha_text) != 5:
                 print(f"[WARN] Mã '{captcha_text}' không đủ 5 ký tự, bỏ qua để lấy ảnh khác...")
                 continue
+
             # Điền vào 3 ô input hiển thị trên trang: [0] MSSV, [1] Mật khẩu, [2] Mã xác nhận
             text_inputs = page.locator("input[type='text']:visible, input:not([type]):visible").all()
             pass_input = page.locator("input[type='password']:visible").first
@@ -103,7 +97,7 @@ def login_and_get_session():
                     print(f"[SERVER MSG] {' '.join(alert_text).strip()}")
 
         browser.close()
-    raise RuntimeError("Thất bại sau 7 lần thử giải Captcha!")
+    raise RuntimeError("Thất bại sau 15 lần thử giải Captcha!")
 
 if __name__ == "__main__":
     current_sessid = ""
