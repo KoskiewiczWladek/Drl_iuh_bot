@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import time
 import requests
 import ddddocr
 from playwright.sync_api import sync_playwright
@@ -11,6 +12,7 @@ SESSION_FILE = "session.json"
 
 MSSV = os.environ.get("IUH_MSSV", "").strip()
 PASSWORD = os.environ.get("IUH_PASSWORD", "").strip()
+
 
 def is_session_valid(phpsessid):
     if not phpsessid:
@@ -29,11 +31,36 @@ def is_session_valid(phpsessid):
     except Exception:
         return False
 
+
+def refresh_captcha_image(page):
+    """Chỉ làm mới riêng ảnh #captcha thay vì tải lại cả trang web."""
+    page.evaluate(
+        """() => {
+            const img = document.querySelector('#captcha');
+            if (img) {
+                img.src = 'captcha/captcha.php?t=' + Date.now();
+            }
+        }"""
+    )
+    page.wait_for_timeout(400)
+
+
 def login_and_get_session():
     if not MSSV or not PASSWORD:
         raise ValueError("Thiếu biến môi trường IUH_MSSV hoặc IUH_PASSWORD!")
 
-    ocr = ddddocr.DdddOcr(show_ad=False)
+    # Bật beta=True để ưu tiên mô hình đọc chữ Latin/số rõ hơn trong ảnh nhiễu
+    try:
+        ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
+    except TypeError:
+        ocr = ddddocr.DdddOcr(show_ad=False)
+
+    # Ép AI chỉ trả về chữ cái tiếng Anh (a-z, A-Z) và số (0-9), không đoán chữ Trung Quốc
+    if hasattr(ocr, "set_ranges"):
+        try:
+            ocr.set_ranges(6)
+        except Exception:
+            pass
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -42,23 +69,33 @@ def login_and_get_session():
         )
         page = context.new_page()
 
-        for attempt in range(1, 16):  # Thử tối đa 15 ảnh Captcha
-            print(f"[LOGIN] Đang thử đăng nhập qua trình duyệt lần {attempt}/15...")
-            page.goto(LOGIN_URL, wait_until="networkidle", timeout=20000)
+        # Chỉ tải trang đăng nhập 1 lần duy nhất
+        print("[LOGIN] Đang mở trang đăng nhập...")
+        page.goto(LOGIN_URL, wait_until="networkidle", timeout=20000)
 
-            # Tìm chính xác thẻ ảnh Captcha bằng ID #captcha
-            captcha_img = page.locator("#captcha")
-            captcha_img.wait_for(state="visible", timeout=10000)
+        captcha_img = page.locator("#captcha")
+        captcha_img.wait_for(state="visible", timeout=10000)
+
+        for attempt in range(1, 21):  # Thử tối đa 20 ảnh Captcha (vì làm mới rất nhanh)
+            print(f"[LOGIN] Đang thử đọc Captcha lần {attempt}/20...")
+
+            if attempt > 1:
+                refresh_captcha_image(page)
+                captcha_img.wait_for(state="visible", timeout=10000)
 
             img_bytes = captcha_img.screenshot()
-            raw_text = ocr.classification(img_bytes)
-            # Chỉ giữ lại chữ cái và số (loại bỏ dấu +, -, khoảng trắng do đường kẻ nhiễu)
+            try:
+                raw_text = ocr.classification(img_bytes, probability=False)
+            except TypeError:
+                raw_text = ocr.classification(img_bytes)
+
+            # Chỉ giữ lại chữ cái và số
             captcha_text = re.sub(r"[^a-zA-Z0-9]", "", raw_text)
             print(f"[OCR] Đọc được mã xác nhận: {captcha_text} (gốc: {raw_text})")
 
-            # Mã IUH luôn có đúng 5 ký tự; nếu OCR đọc thiếu hoặc thừa thì tải lại ảnh khác ngay, không bấm Đăng nhập
+            # Mã IUH luôn có đúng 5 ký tự; thiếu/thừa thì đổi ảnh ngay
             if len(captcha_text) != 5:
-                print(f"[WARN] Mã '{captcha_text}' không đủ 5 ký tự, bỏ qua để lấy ảnh khác...")
+                print(f"[WARN] Mã '{captcha_text}' không đủ 5 ký tự, đổi ảnh khác...")
                 continue
 
             # Điền vào 3 ô input hiển thị trên trang: [0] MSSV, [1] Mật khẩu, [2] Mã xác nhận
@@ -77,8 +114,8 @@ def login_and_get_session():
             submit_btn = page.locator("button:has-text('Đăng nhập'), input[type='submit'], button[type='submit']").first
             submit_btn.click()
 
-            # Chờ chuyển trang hoặc xử lý AJAX trong 3 giây
-            page.wait_for_timeout(3000)
+            # Chờ chuyển trang hoặc xử lý AJAX trong 2.5 giây
+            page.wait_for_timeout(2500)
 
             # Lấy cookie PHPSESSID từ trình duyệt
             cookies = context.cookies()
@@ -91,13 +128,18 @@ def login_and_get_session():
                 browser.close()
                 return new_sessid
             else:
-                # In ra thông báo lỗi trên trang (nếu có) để dễ theo dõi
                 alert_text = page.locator(".alert, .error, .text-danger, #msg").all_inner_texts()
                 if alert_text:
                     print(f"[SERVER MSG] {' '.join(alert_text).strip()}")
+                # Nếu trang tự chuyển về login.html hoặc chưa có #captcha thì tải lại trang
+                if page.locator("#captcha").count() == 0:
+                    page.goto(LOGIN_URL, wait_until="networkidle", timeout=20000)
+                    captcha_img = page.locator("#captcha")
+                    captcha_img.wait_for(state="visible", timeout=10000)
 
         browser.close()
-    raise RuntimeError("Thất bại sau 15 lần thử giải Captcha!")
+    raise RuntimeError("Thất bại sau 20 lần thử giải Captcha!")
+
 
 if __name__ == "__main__":
     current_sessid = ""
