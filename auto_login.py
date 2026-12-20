@@ -8,6 +8,7 @@ from playwright.sync_api import sync_playwright
 LOGIN_URL = "https://doantn.iuh.edu.vn/login.html"
 CHECK_URL = "https://doantn.iuh.edu.vn/doanvien.html@211@Tra-cuu"
 SESSION_FILE = "session.json"
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 MSSV = os.environ.get("IUH_MSSV", "").strip()
 PASSWORD = os.environ.get("IUH_PASSWORD", "").strip()
@@ -20,7 +21,7 @@ def is_session_valid(phpsessid):
         res = requests.get(
             CHECK_URL,
             cookies={"PHPSESSID": phpsessid},
-            headers={"User-Agent": "Mozilla/5.0"},
+            headers={"User-Agent": USER_AGENT},
             timeout=15
         )
         html_lower = res.text.lower()
@@ -31,6 +32,18 @@ def is_session_valid(phpsessid):
         return False
 
 
+def save_session_if_valid(context):
+    """Kiểm tra cookie hiện tại trong trình duyệt, nếu hợp lệ thì lưu luôn."""
+    cookies = context.cookies()
+    new_sessid = next((c["value"] for c in cookies if c["name"] == "PHPSESSID"), "")
+    if is_session_valid(new_sessid):
+        print("[SUCCESS] Đăng nhập thành công! Đã lấy được PHPSESSID mới.")
+        with open(SESSION_FILE, "w", encoding="utf-8") as f:
+            json.dump({"PHPSESSID": new_sessid}, f, indent=2)
+        return new_sessid
+    return ""
+
+
 def login_and_get_session():
     if not MSSV or not PASSWORD:
         raise ValueError("Thiếu biến môi trường IUH_MSSV hoặc IUH_PASSWORD!")
@@ -39,31 +52,43 @@ def login_and_get_session():
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        context = browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        )
+        context = browser.new_context(user_agent=USER_AGENT)
         page = context.new_page()
 
-        for attempt in range(1, 16):  # Thử tối đa 15 ảnh Captcha
+        for attempt in range(1, 16):  # Thử tối đa 15 lần
             print(f"[LOGIN] Đang thử đăng nhập qua trình duyệt lần {attempt}/15...")
-            page.goto(LOGIN_URL, wait_until="networkidle", timeout=20000)
+            page.goto(LOGIN_URL, wait_until="networkidle", timeout=25000)
 
-            # Tìm chính xác thẻ ảnh Captcha bằng ID #captcha
+            # Kiểm tra xem trình duyệt đã lỡ đăng nhập thành công từ lượt trước chưa
+            if "login.html" not in page.url.lower():
+                sessid = save_session_if_valid(context)
+                if sessid:
+                    browser.close()
+                    return sessid
+
+            # Tìm thẻ ảnh Captcha bằng ID #captcha (không để sập ngang nếu lỗi)
             captcha_img = page.locator("#captcha")
-            captcha_img.wait_for(state="visible", timeout=10000)
+            try:
+                captcha_img.wait_for(state="visible", timeout=10000)
+            except Exception:
+                print(f"[DEBUG] Không thấy #captcha! URL: {page.url} | Title: {page.title()}")
+                # Kiểm tra thêm 1 lần nữa xem có cookie hợp lệ chưa
+                sessid = save_session_if_valid(context)
+                if sessid:
+                    browser.close()
+                    return sessid
+                page.wait_for_timeout(2000)
+                continue
 
             img_bytes = captcha_img.screenshot()
             raw_text = ocr.classification(img_bytes)
-            # Chỉ giữ lại chữ cái và số
             captcha_text = re.sub(r"[^a-zA-Z0-9]", "", raw_text)
             print(f"[OCR] Đọc được mã xác nhận: {captcha_text} (gốc: {raw_text})")
 
-            # Mã IUH luôn có đúng 5 ký tự; nếu đọc thiếu/thừa thì tải lại ảnh khác
             if len(captcha_text) != 5:
                 print(f"[WARN] Mã '{captcha_text}' không đủ 5 ký tự, bỏ qua để lấy ảnh khác...")
                 continue
 
-            # Điền vào 3 ô input hiển thị trên trang: [0] MSSV, [1] Mật khẩu, [2] Mã xác nhận
             text_inputs = page.locator("input[type='text']:visible, input:not([type]):visible").all()
             pass_input = page.locator("input[type='password']:visible").first
 
@@ -75,23 +100,16 @@ def login_and_get_session():
                 print("[ERROR] Không tìm thấy đủ các ô nhập liệu trên trang!")
                 continue
 
-            # Bấm nút Đăng nhập
             submit_btn = page.locator("button:has-text('Đăng nhập'), input[type='submit'], button[type='submit']").first
             submit_btn.click()
 
-            # Chờ chuyển trang hoặc xử lý AJAX trong 3 giây
-            page.wait_for_timeout(3000)
+            # Chờ trang phản hồi (tăng lên 4 giây để tránh web trường chậm)
+            page.wait_for_timeout(4000)
 
-            # Lấy cookie PHPSESSID từ trình duyệt
-            cookies = context.cookies()
-            new_sessid = next((c["value"] for c in cookies if c["name"] == "PHPSESSID"), "")
-
-            if is_session_valid(new_sessid):
-                print("[SUCCESS] Đăng nhập thành công! Đã lấy được PHPSESSID mới.")
-                with open(SESSION_FILE, "w", encoding="utf-8") as f:
-                    json.dump({"PHPSESSID": new_sessid}, f, indent=2)
+            sessid = save_session_if_valid(context)
+            if sessid:
                 browser.close()
-                return new_sessid
+                return sessid
             else:
                 alert_text = page.locator(".alert, .error, .text-danger, #msg").all_inner_texts()
                 if alert_text:
