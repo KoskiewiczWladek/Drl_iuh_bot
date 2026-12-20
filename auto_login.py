@@ -32,12 +32,12 @@ def is_session_valid(phpsessid):
         return False
 
 
-def save_session_if_valid(context):
-    """Kiểm tra cookie hiện tại trong trình duyệt, nếu hợp lệ thì lưu luôn."""
+def save_cookie_from_browser(context):
+    """Lấy PHPSESSID trực tiếp từ trình duyệt và lưu vào session.json."""
     cookies = context.cookies()
     new_sessid = next((c["value"] for c in cookies if c["name"] == "PHPSESSID"), "")
-    if is_session_valid(new_sessid):
-        print("[SUCCESS] Đăng nhập thành công! Đã lấy được PHPSESSID mới.")
+    if new_sessid:
+        print("[SUCCESS] Đã vào trang doanvien.html! Lưu PHPSESSID mới ngay.")
         with open(SESSION_FILE, "w", encoding="utf-8") as f:
             json.dump({"PHPSESSID": new_sessid}, f, indent=2)
         return new_sessid
@@ -59,25 +59,23 @@ def login_and_get_session():
             print(f"[LOGIN] Đang thử đăng nhập qua trình duyệt lần {attempt}/15...")
             page.goto(LOGIN_URL, wait_until="networkidle", timeout=25000)
 
-            # Kiểm tra xem trình duyệt đã lỡ đăng nhập thành công từ lượt trước chưa
-            if "login.html" not in page.url.lower():
-                sessid = save_session_if_valid(context)
+            # Nếu trình duyệt đã tự chuyển sang doanvien.html -> Đăng nhập thành công!
+            if "doanvien.html" in page.url.lower():
+                sessid = save_cookie_from_browser(context)
                 if sessid:
                     browser.close()
                     return sessid
 
-            # Tìm thẻ ảnh Captcha bằng ID #captcha (không để sập ngang nếu lỗi)
             captcha_img = page.locator("#captcha")
             try:
                 captcha_img.wait_for(state="visible", timeout=10000)
             except Exception:
                 print(f"[DEBUG] Không thấy #captcha! URL: {page.url} | Title: {page.title()}")
-                # Kiểm tra thêm 1 lần nữa xem có cookie hợp lệ chưa
-                sessid = save_session_if_valid(context)
-                if sessid:
-                    browser.close()
-                    return sessid
-                page.wait_for_timeout(2000)
+                if "doanvien.html" in page.url.lower():
+                    sessid = save_cookie_from_browser(context)
+                    if sessid:
+                        browser.close()
+                        return sessid
                 continue
 
             img_bytes = captcha_img.screenshot()
@@ -103,13 +101,15 @@ def login_and_get_session():
             submit_btn = page.locator("button:has-text('Đăng nhập'), input[type='submit'], button[type='submit']").first
             submit_btn.click()
 
-            # Chờ trang phản hồi (tăng lên 4 giây để tránh web trường chậm)
-            page.wait_for_timeout(4000)
+            # Chờ trang phản hồi trong 3 giây
+            page.wait_for_timeout(3000)
 
-            sessid = save_session_if_valid(context)
-            if sessid:
-                browser.close()
-                return sessid
+            # Kiểm tra trực tiếp xem trình duyệt đã chuyển sang doanvien.html chưa
+            if "doanvien.html" in page.url.lower():
+                sessid = save_cookie_from_browser(context)
+                if sessid:
+                    browser.close()
+                    return sessid
             else:
                 alert_text = page.locator(".alert, .error, .text-danger, #msg").all_inner_texts()
                 if alert_text:
