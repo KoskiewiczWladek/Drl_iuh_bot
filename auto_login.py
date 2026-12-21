@@ -18,14 +18,7 @@ MAX_SUBMIT_ATTEMPTS = 3  # Chỉ cho phép bấm Đăng nhập tối đa 3 lần
 MAX_OCR_TRIES = 6        # Được phép đổi & đọc ảnh Captcha tối đa 6 lần
 EMERGENCY_STOP_KEYWORDS = ("khóa", "khoa", "lock", "sai mật khẩu")
 
-# Tự nhận diện cả 3 tên biến Webhook phổ biến trong GitHub Secrets
-ALERT_WEBHOOK_URL = (
-    os.environ.get("ALERT_WEBHOOK_URL")
-    or os.environ.get("DISCORD_WEBHOOK_URL")
-    or os.environ.get("DISCORD_WEBHOOK")
-    or ""
-).strip()
-
+ALERT_WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "").strip()
 MSSV = os.environ.get("IUH_MSSV", "").strip()
 PASSWORD = os.environ.get("IUH_PASSWORD", "").strip()
 
@@ -39,9 +32,9 @@ def create_pause_flag(reason: str):
 
 
 def send_discord_alert(title, description, is_emergency=False, image_bytes=None):
-    """Gửi cảnh báo về Discord (kèm ảnh captcha chụp được nếu có để dễ kiểm tra)."""
+    """Gửi cảnh báo về kênh Discord riêng (kèm ảnh captcha chụp được nếu có)."""
     if not ALERT_WEBHOOK_URL:
-        print("[WARN] Chưa cấu hình Webhook Discord, bỏ qua gửi cảnh báo.")
+        print("[WARN] ALERT_WEBHOOK_URL chưa được cấu hình, bỏ qua gửi cảnh báo Discord.")
         return
 
     color = 0xED4245 if is_emergency else 0xFAA61A
@@ -107,7 +100,6 @@ def _prep_image_for_ocr(pil_img):
 
 
 def ocr_captcha_bytes(ocr, img_bytes):
-    # In thông số ảnh để kiểm tra xem bot có chụp đúng khung 111x38 hay không
     img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     w, h = img.size
     gray = img.convert("L")
@@ -303,7 +295,7 @@ def login_and_get_session():
         finally:
             browser.close()
 
-    # Chỉ bật cầu dao PAUSED.txt nếu đã bấm gửi đủ 3 lần mà vẫn sai (tránh khóa tài khoản)
+    # Bật cầu dao PAUSED.txt nếu đã bấm gửi đủ 3 lần mà vẫn sai
     if submit_attempts >= MAX_SUBMIT_ATTEMPTS:
         create_pause_flag(f"Đăng nhập thất bại sau {submit_attempts} lần bấm gửi.")
 
