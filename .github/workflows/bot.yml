@@ -1,8 +1,8 @@
 name: Auto Check DRL IUH
 
 on:
-  #schedule:
-   # - cron: '*/5 * * * *' # Chạy mỗi 5 phút 24/7 (không giới hạn phút trên repo Public)
+  schedule:
+    - cron: '*/5 * * * *' # Chạy mỗi 5 phút 24/7 (không giới hạn phút trên repo Public)
   workflow_dispatch:
 
 permissions:
@@ -91,7 +91,7 @@ jobs:
       - name: Install Python dependencies
         if: steps.fast_check.outputs.needs_login == 'true'
         run: |
-          pip install requests beautifulsoup4 ddddocr playwright
+          pip install requests beautifulsoup4 ddddocr pillow playwright
           playwright install chromium
 
       - name: Ensure Valid Session (Auto Login)
@@ -100,6 +100,7 @@ jobs:
         env:
           IUH_MSSV: ${{ secrets.IUH_MSSV }}
           IUH_PASSWORD: ${{ secrets.IUH_PASSWORD }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: python auto_login.py
 
       - name: Run DRL Monitor Bot (after fallback login)
