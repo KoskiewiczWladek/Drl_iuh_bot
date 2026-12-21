@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const TARGET_URL = 'https://doantn.iuh.edu.vn/doanvien.html@211@Tra-cuu';
+const TARGET_URL = 'https://doantn.iuh.edu.vn/doanvien.html';
 const ORIGIN_URL = 'https://doantn.iuh.edu.vn';
 const SEEN_POSTS_PATH = path.join(__dirname, 'seen_posts.json');
 const SESSION_PATH = path.join(__dirname, 'session.json');
@@ -14,7 +14,7 @@ const FETCH_TIMEOUT_MS = 15000;
 const SESSION_EXPIRED_EXIT_CODE = 2;
 
 /**
- * Mẫu HTML thực tế trích xuất từ #tab1 của trang doanvien.html@211@Tra-cuu
+ * Mẫu HTML thực tế trích xuất từ #tab1 của trang doanvien.html
  * dùng cho chế độ --test để kiểm thử parser và gửi thử 1 bài mới nhất về Discord.
  */
 const SAMPLE_HTML = `
