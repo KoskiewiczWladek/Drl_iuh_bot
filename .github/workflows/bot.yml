@@ -1,8 +1,11 @@
 name: Auto Check DRL IUH
 
 on:
-  schedule:
-    - cron: '*/5 * * * *' # Chạy mỗi 5 phút 24/7 (không giới hạn phút trên repo Public)
+  # TẠM TẮT lịch tự chạy để an toàn khi đang sửa lỗi.
+  # Khi nào test xong và muốn bật lại, hãy bỏ dấu # ở 2 dòng dưới đây:
+  # (GitHub dùng giờ UTC: 0-14 giờ UTC = 7h00 đến 21h40 giờ Việt Nam)
+  # schedule:
+  #   - cron: '*/20 0-14 * * *'
   workflow_dispatch:
 
 permissions:
@@ -19,7 +22,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check PAUSED.txt (Cầu dao tự ngắt)
+        id: pause_check
+        run: |
+          if [ -f PAUSED.txt ]; then
+            echo "is_paused=true" >> "$GITHUB_OUTPUT"
+            echo "⛔ Bot đang tạm ngắt vì có file PAUSED.txt. Hãy xóa file này trên GitHub khi muốn chạy lại."
+          else
+            echo "is_paused=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore encrypted session from Cache
+        if: steps.pause_check.outputs.is_paused != 'true'
         uses: actions/cache/restore@v4
         with:
           path: session.json.enc
@@ -29,6 +43,7 @@ jobs:
 
       - name: Decrypt session.json if cached
         id: session_state
+        if: steps.pause_check.outputs.is_paused != 'true'
         env:
           SESSION_CACHE_KEY: ${{ secrets.SESSION_CACHE_KEY }}
           IUH_PASSWORD: ${{ secrets.IUH_PASSWORD }}
@@ -50,12 +65,14 @@ jobs:
           fi
 
       - name: Setup Node.js
+        if: steps.pause_check.outputs.is_paused != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
       - name: Fast-path DRL Check (Node.js)
         id: fast_check
+        if: steps.pause_check.outputs.is_paused != 'true'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
@@ -74,13 +91,13 @@ jobs:
           fi
 
       - name: Setup Python (only when session expired)
-        if: steps.fast_check.outputs.needs_login == 'true'
+        if: steps.pause_check.outputs.is_paused != 'true' && steps.fast_check.outputs.needs_login == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
 
       - name: Restore Python & Playwright Cache
-        if: steps.fast_check.outputs.needs_login == 'true'
+        if: steps.pause_check.outputs.is_paused != 'true' && steps.fast_check.outputs.needs_login == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -89,13 +106,14 @@ jobs:
           key: py-playwright-${{ runner.os }}-v1
 
       - name: Install Python dependencies
-        if: steps.fast_check.outputs.needs_login == 'true'
+        if: steps.pause_check.outputs.is_paused != 'true' && steps.fast_check.outputs.needs_login == 'true'
         run: |
           pip install requests beautifulsoup4 ddddocr pillow playwright
           playwright install chromium
 
       - name: Ensure Valid Session (Auto Login)
-        if: steps.fast_check.outputs.needs_login == 'true'
+        id: auto_login
+        if: steps.pause_check.outputs.is_paused != 'true' && steps.fast_check.outputs.needs_login == 'true'
         continue-on-error: true
         env:
           IUH_MSSV: ${{ secrets.IUH_MSSV }}
@@ -103,8 +121,20 @@ jobs:
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: python auto_login.py
 
+      - name: Save PAUSED.txt to GitHub if created
+        if: steps.pause_check.outputs.is_paused != 'true' && steps.fast_check.outputs.needs_login == 'true'
+        run: |
+          if [ -f PAUSED.txt ]; then
+            git config --local user.email "github-actions[bot]@users.noreply.github.com"
+            git config --local user.name "github-actions[bot]"
+            git add PAUSED.txt
+            git commit -m "chore: auto-pause bot after login failure"
+            git pull --rebase
+            git push
+          fi
+
       - name: Run DRL Monitor Bot (after fallback login)
-        if: steps.fast_check.outputs.needs_login == 'true'
+        if: steps.pause_check.outputs.is_paused != 'true' && steps.fast_check.outputs.needs_login == 'true' && steps.auto_login.outcome == 'success'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
@@ -113,7 +143,7 @@ jobs:
 
       - name: Prepare encrypted session cache if changed
         id: prepare_cache
-        if: '!cancelled()'
+        if: steps.pause_check.outputs.is_paused != 'true' && !cancelled()
         env:
           SESSION_CACHE_KEY: ${{ secrets.SESSION_CACHE_KEY }}
           IUH_PASSWORD: ${{ secrets.IUH_PASSWORD }}
@@ -143,17 +173,18 @@ jobs:
           rm -f session.json
 
       - name: Save encrypted session to Cache
-        if: steps.prepare_cache.outputs.should_save == 'true'
+        if: steps.pause_check.outputs.is_paused != 'true' && steps.prepare_cache.outputs.should_save == 'true'
         uses: actions/cache/save@v4
         with:
           path: session.json.enc
           key: iuh-session-${{ github.run_id }}
 
       - name: Clean temporary encrypted session
-        if: always()
+        if: always() && steps.pause_check.outputs.is_paused != 'true'
         run: rm -f session.json session.json.enc
 
       - name: Commit and push seen_posts.json if changed
+        if: steps.pause_check.outputs.is_paused != 'true'
         run: |
           if [ -n "$(git status --porcelain seen_posts.json)" ]; then
             git config --local user.email "github-actions[bot]@users.noreply.github.com"
