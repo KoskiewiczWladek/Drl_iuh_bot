@@ -69,6 +69,7 @@ def is_session_valid(phpsessid):
 def ocr_captcha_bytes(ocr, img_bytes):
     raw_orig = ocr.classification(img_bytes)
     text_orig = re.sub(r"[^a-zA-Z0-9]", "", raw_orig)
+    print(f"[OCR gốc] '{text_orig}' (raw: '{raw_orig}')")
     if len(text_orig) == 5:
         return text_orig
 
@@ -81,6 +82,7 @@ def ocr_captcha_bytes(ocr, img_bytes):
         thresh_img.save(buf, format="PNG")
         raw_thresh = ocr.classification(buf.getvalue())
         text_thresh = re.sub(r"[^a-zA-Z0-9]", "", raw_thresh)
+        print(f"[OCR lọc={thresh}] '{text_thresh}' (raw: '{raw_thresh}')")
         if len(text_thresh) == 5:
             return text_thresh
 
@@ -88,16 +90,35 @@ def ocr_captcha_bytes(ocr, img_bytes):
 
 
 def wait_for_captcha_loaded(page):
+    page.locator("#captcha").wait_for(state="visible", timeout=15000)
     page.wait_for_function(
         "() => { const img = document.querySelector('#captcha'); return Boolean(img && img.complete && img.naturalWidth > 0); }",
         timeout=15000,
     )
+    page.wait_for_timeout(1000)
 
 
 def reload_captcha(page):
+    old_src = None
+    try:
+        old_src = page.locator("#captcha").get_attribute("src")
+    except Exception:
+        pass
+
     page.locator("#load_captcha_xacnhan").click()
-    page.wait_for_timeout(1000)
-    wait_for_captcha_loaded(page)
+
+    if old_src:
+        try:
+            page.wait_for_function(
+                "(prev) => { const img = document.querySelector('#captcha'); return Boolean(img && img.getAttribute('src') !== prev); }",
+                arg=old_src,
+                timeout=5000,
+            )
+            return
+        except Exception:
+            pass
+
+    page.wait_for_timeout(500)
 
 
 def _save_session(phpsessid):
