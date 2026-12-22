@@ -351,12 +351,24 @@ def login_and_get_session():
             browser.close()
 
     # Bật cầu dao PAUSED.txt nếu đã bấm gửi đủ 3 lần mà vẫn sai
+    paused_created = False
     if submit_attempts >= MAX_SUBMIT_ATTEMPTS:
         create_pause_flag(f"Đăng nhập thất bại sau {submit_attempts} lần bấm gửi.")
+        paused_created = True
+
+    fail_desc = (
+        f"Không thể đăng nhập sau {ocr_tries} lần đọc Captcha và {submit_attempts} lần bấm Đăng nhập.\n"
+        "(Đính kèm ảnh Captcha cuối cùng bot chụp được để kiểm tra.)"
+    )
+    if paused_created:
+        fail_desc += (
+            "\n⛔ Bot đã tạo file `PAUSED.txt` để tạm ngắt an toàn. "
+            "Hãy lên GitHub xóa file `PAUSED.txt` để bot chạy lại."
+        )
 
     send_discord_alert(
         "⚠️ IUH Auto Login Thất Bại",
-        f"Không thể đăng nhập sau {ocr_tries} lần đọc Captcha và {submit_attempts} lần bấm Đăng nhập.\n(Đính kèm ảnh Captcha cuối cùng bot chụp được để kiểm tra.)",
+        fail_desc,
         is_emergency=False,
         image_bytes=last_img_bytes,
     )
