@@ -1,9 +1,8 @@
 name: Auto Check DRL IUH
 
 on:
-  # TẠM TẮT lịch tự chạy để an toàn khi đang sửa lỗi.
-  # Khi nào test xong và muốn bật lại, hãy bỏ dấu # ở 2 dòng dưới đây:
-  # (GitHub dùng giờ UTC: 0-14 giờ UTC = 7h00 đến 21h40 giờ Việt Nam)
+  # TẮT lịch schedule trên GitHub Actions (KHÔNG bỏ dấu # ở 2 dòng dưới)
+  # để tránh chạy trùng với cron-job.org đang gọi workflow_dispatch.
   # schedule:
   #   - cron: '*/20 0-14 * * *'
   workflow_dispatch:
@@ -18,6 +17,7 @@ concurrency:
 jobs:
   check-drl:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
