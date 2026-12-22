@@ -2,7 +2,7 @@ import io
 import os
 import re
 import json
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 import requests
 import ddddocr
 from PIL import Image, ImageOps
@@ -48,7 +48,7 @@ PASSWORD = os.environ.get("IUH_PASSWORD", "").strip()
 
 def create_pause_flag(reason: str):
     """Tạo file PAUSED.txt làm cầu dao tự ngắt cho các lượt chạy sau."""
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S (UTC+7)")
     with open(PAUSED_FILE, "w", encoding="utf-8") as f:
         f.write(f"Paused at: {now}\nReason: {reason}\n")
     print(f"[PAUSED] Đã tạo file {PAUSED_FILE} để ngắt bot an toàn.")
