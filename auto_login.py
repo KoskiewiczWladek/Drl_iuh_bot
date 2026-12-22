@@ -16,6 +16,30 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 
 MAX_SUBMIT_ATTEMPTS = 3  # Chỉ cho phép bấm Đăng nhập tối đa 3 lần/lượt
 MAX_OCR_TRIES = 12       # Được phép đổi & đọc ảnh Captcha tối đa 12 lần
+VN_TZ = timezone(timedelta(hours=7))
+EMERGENCY_STOP_PHRASES = (
+    "bị khóa",
+    "bi khoa",
+    "tạm khóa",
+    "tam khoa",
+    "đã khóa",
+    "da khoa",
+    "khóa tài khoản",
+    "khoa tai khoan",
+    "tài khoản khóa",
+    "tai khoan khoa",
+    "sai mật khẩu",
+    "sai mat khau",
+    "mật khẩu không đúng",
+    "mat khau khong dung",
+    "mật khẩu không chính xác",
+    "mat khau khong chinh xac",
+    "mật khẩu sai",
+    "mat khau sai",
+    "account locked",
+    "account is locked",
+)
+EMERGENCY_LOCK_RE = re.compile(r"\block(?:ed)?\b", re.IGNORECASE)
 
 ALERT_WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "").strip()
 MSSV = os.environ.get("IUH_MSSV", "").strip()
@@ -173,6 +197,36 @@ def _save_session(phpsessid):
         json.dump({"PHPSESSID": phpsessid}, f, indent=2)
 
 
+def _has_emergency_keyword(text: str) -> bool:
+    if not text:
+        return False
+    lowered = text.lower()
+    if any(phrase in lowered for phrase in EMERGENCY_STOP_PHRASES):
+        return True
+    return bool(EMERGENCY_LOCK_RE.search(text))
+
+
+def _detect_emergency_message(alert_msg: str, page) -> str:
+    """Ưu tiên kiểm tra trong hộp thông báo lỗi; chỉ kiểm tra body khi không còn ô mật khẩu và nội dung ngắn (< 300 ký tự)."""
+    if alert_msg and _has_emergency_keyword(alert_msg):
+        return alert_msg
+
+    try:
+        has_password_input = page.locator("input[type='password']:visible").count() > 0
+    except Exception:
+        has_password_input = True
+
+    if not has_password_input:
+        try:
+            body_text = page.locator("body").inner_text().strip()
+        except Exception:
+            body_text = ""
+        if body_text and len(body_text) < 300 and _has_emergency_keyword(body_text):
+            return body_text
+
+    return ""
+
+
 def login_and_get_session():
     if not MSSV or not PASSWORD:
         raise ValueError("Thiếu biến môi trường IUH_MSSV hoặc IUH_PASSWORD!")
@@ -260,26 +314,24 @@ def login_and_get_session():
                     ".alert, .error, .text-danger, #msg"
                 ).all_inner_texts()
                 alert_msg = " ".join(t.strip() for t in alert_texts if t.strip()).strip()
-                body_text = ""
-                try:
-                    body_text = page.locator("body").inner_text().strip()
-                except Exception:
-                    pass
 
                 if alert_msg:
                     print(f"[SERVER MSG] {alert_msg}")
 
-                combined_lower = f"{alert_msg} {body_text}".lower()
-                if any(kw in combined_lower for kw in EMERGENCY_STOP_KEYWORDS):
-                    detail = alert_msg or "Phát hiện từ khóa cảnh báo khóa tài khoản / sai mật khẩu."
-                    create_pause_flag(detail)
+                emergency_detail = _detect_emergency_message(alert_msg, page)
+                if emergency_detail:
+                    create_pause_flag(emergency_detail)
                     send_discord_alert(
                         "🚨 KHẨN CẤP: Đã ngắt tự động đăng nhập IUH",
-                        f"Phát hiện thông báo nguy hiểm: {detail}\nBot đã tạo file `PAUSED.txt` để dừng hẳn.",
+                        (
+                            f"Phát hiện thông báo nguy hiểm: {emergency_detail}\n"
+                            "⛔ Bot đã tạo file `PAUSED.txt` để dừng hẳn.\n"
+                            "👉 Hãy kiểm tra tài khoản, sau đó lên GitHub xóa file `PAUSED.txt` để bot chạy lại."
+                        ),
                         is_emergency=True,
                         image_bytes=last_img_bytes,
                     )
-                    raise RuntimeError(f"Emergency stop triggered: {detail}")
+                    raise RuntimeError(f"Emergency stop triggered: {emergency_detail}")
 
                 alert_lower = alert_msg.lower()
                 is_captcha_error = ("mã xác nhận" in alert_lower) or ("captcha" in alert_lower)
