@@ -1,12 +1,15 @@
 {
-  "last_checked": "2026-12-21T13:21:19.515Z",
+  "last_checked": "2026-12-22T12:56:25.397Z",
   "session_expired_notified_at": null,
   "seen_ids": [
     "4343",
     "4350",
     "4349",
     "4323",
-    "4460"
+    "4460",
+    "4501",
+    "4498",
+    "4499"
   ],
   "posts": {
     "4323": {
@@ -53,6 +56,33 @@
       "status": "Đăng ký",
       "link": "https://doantn.iuh.edu.vn/doanvien.html@211@Tra-cuu",
       "first_seen_at": "2026-12-18T14:06:22.357Z"
+    },
+    "4498": {
+      "title": "Hội Thảo: KỸ NĂNG VIẾT CV CHINH PHỤC PHỎNG VẤN - THÍCH NGHI CÔNG SỞ",
+      "semester": "2/2026 - 2027",
+      "points": "2",
+      "deadline": "28-12-2026",
+      "status": "Đã đủ số lượng",
+      "link": "https://doantn.iuh.edu.vn/doanvien.html",
+      "first_seen_at": "2026-12-22T12:56:25.397Z"
+    },
+    "4499": {
+      "title": "Tuyên Truyền Pháp Luât: TIÊU DÙNG THÔNG MINH VÀ PHÒNG CHỐNG KINH DOANH ĐA CẤP BẤT CHÍNH",
+      "semester": "2/2026 - 2027",
+      "points": "2",
+      "deadline": "07-01-2027",
+      "status": "Đã đủ số lượng",
+      "link": "https://doantn.iuh.edu.vn/doanvien.html",
+      "first_seen_at": "2026-12-22T12:56:25.397Z"
+    },
+    "4501": {
+      "title": "Đêm nhạc Acoustic IUH Christmas by the Pines năm 2026",
+      "semester": "1/2026 - 2027",
+      "points": "2",
+      "deadline": "23-12-2026",
+      "status": "Đã đủ số lượng",
+      "link": "https://doantn.iuh.edu.vn/doanvien.html",
+      "first_seen_at": "2026-12-22T12:56:25.397Z"
     }
   }
 }
