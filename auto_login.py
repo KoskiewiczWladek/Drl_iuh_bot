@@ -15,8 +15,7 @@ PAUSED_FILE = "PAUSED.txt"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 MAX_SUBMIT_ATTEMPTS = 3  # Chỉ cho phép bấm Đăng nhập tối đa 3 lần/lượt
-MAX_OCR_TRIES = 6        # Được phép đổi & đọc ảnh Captcha tối đa 6 lần
-EMERGENCY_STOP_KEYWORDS = ("khóa", "khoa", "lock", "sai mật khẩu")
+MAX_OCR_TRIES = 12       # Được phép đổi & đọc ảnh Captcha tối đa 12 lần
 
 ALERT_WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "").strip()
 MSSV = os.environ.get("IUH_MSSV", "").strip()
@@ -282,7 +281,11 @@ def login_and_get_session():
                     )
                     raise RuntimeError(f"Emergency stop triggered: {detail}")
 
-                if new_sessid and is_session_valid(new_sessid):
+                alert_lower = alert_msg.lower()
+                is_captcha_error = ("mã xác nhận" in alert_lower) or ("captcha" in alert_lower)
+                if is_captcha_error:
+                    print("[WARN] Web báo sai mã xác nhận/captcha, bỏ qua kiểm tra CHECK_URL...")
+                elif new_sessid and is_session_valid(new_sessid):
                     print("[SUCCESS] Đăng nhập thành công (xác thực qua CHECK_URL)!")
                     _save_session(new_sessid)
                     return new_sessid
