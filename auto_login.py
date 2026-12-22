@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timezone, timedelta
 import requests
 import ddddocr
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageStat
 from playwright.sync_api import sync_playwright
 
 LOGIN_URL = "https://doantn.iuh.edu.vn/login.html"
@@ -126,7 +126,7 @@ def ocr_captcha_bytes(ocr, img_bytes):
     img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     w, h = img.size
     gray = img.convert("L")
-    avg_brightness = sum(gray.getdata()) / (w * h)
+    avg_brightness = ImageStat.Stat(gray).mean[0]
     print(f"[IMG] Kích thước ảnh chụp: {w}x{h} | Độ sáng TB: {avg_brightness:.1f}")
 
     # 1. Ưu tiên đọc ảnh gốc trước
